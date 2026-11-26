@@ -337,20 +337,53 @@ func (c ConfigData) GetSkipInitContainers() bool {
 	return c.getBoolKey(keySkipInitContainers)
 }
 
+// parseKeyValueEntries parses a comma-separated list of key=value entries.
+//
+// Every entry must contain exactly one equals sign separating the key from the
+// value. Whitespace around the key is removed, while the value is preserved
+// verbatim, including leading and trailing whitespace and empty values. Empty
+// and whitespace-only entries are ignored, which makes trailing and consecutive
+// commas harmless. The second return value is false when any entry is malformed
+// (no equals sign or more than one), in which case the whole input is rejected.
+func parseKeyValueEntries(raw string) (map[string]string, bool) {
+	result := make(map[string]string)
+	for _, entry := range strings.Split(raw, ",") {
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+		if strings.Count(entry, "=") != 1 {
+			return make(map[string]string), false
+		}
+		key, value, _ := strings.Cut(entry, "=")
+		result[strings.TrimSpace(key)] = value
+	}
+	return result, true
+}
+
+// parseListEntries parses a comma-separated list of values. Each entry is
+// trimmed of surrounding whitespace and empty entries are dropped. The order of
+// the remaining entries, including duplicates, is preserved.
+func parseListEntries(raw string) []string {
+	result := make([]string, 0)
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return result
+}
+
 func (c ConfigData) GetScanJobAnnotations() (map[string]string, error) {
 	scanJobAnnotationsStr, found := c[keyScanJobAnnotations]
 	if !found || strings.TrimSpace(scanJobAnnotationsStr) == "" {
 		return make(map[string]string), nil
 	}
 
-	scanJobAnnotationsMap := make(map[string]string)
-	for _, annotation := range strings.Split(scanJobAnnotationsStr, ",") {
-		sepByEqual := strings.Split(annotation, "=")
-		if len(sepByEqual) != 2 {
-			return make(map[string]string), fmt.Errorf("failed parsing incorrectly formatted custom scan job annotations: %s", scanJobAnnotationsStr)
-		}
-		key, value := sepByEqual[0], sepByEqual[1]
-		scanJobAnnotationsMap[key] = value
+	scanJobAnnotationsMap, ok := parseKeyValueEntries(scanJobAnnotationsStr)
+	if !ok {
+		return make(map[string]string), fmt.Errorf("failed parsing incorrectly formatted custom scan job annotations: %s", scanJobAnnotationsStr)
 	}
 
 	return scanJobAnnotationsMap, nil
@@ -362,14 +395,9 @@ func (c ConfigData) GetNodeCollectorExcludeNodes() (map[string]string, error) {
 		return make(map[string]string), nil
 	}
 
-	nodeCollectorExcludeNodesMap := make(map[string]string)
-	for _, excludeNode := range strings.Split(nodeCollectorExcludeNodesStr, ",") {
-		sepByEqual := strings.Split(excludeNode, "=")
-		if len(sepByEqual) != 2 {
-			return make(map[string]string), fmt.Errorf("failed parsing incorrectly formatted exclude nodes values: %s", nodeCollectorExcludeNodesStr)
-		}
-		key, value := sepByEqual[0], sepByEqual[1]
-		nodeCollectorExcludeNodesMap[key] = value
+	nodeCollectorExcludeNodesMap, ok := parseKeyValueEntries(nodeCollectorExcludeNodesStr)
+	if !ok {
+		return make(map[string]string), fmt.Errorf("failed parsing incorrectly formatted exclude nodes values: %s", nodeCollectorExcludeNodesStr)
 	}
 	return nodeCollectorExcludeNodesMap, nil
 }
@@ -380,18 +408,12 @@ func (c ConfigData) GetScanJobPodTemplateLabels() (labels.Set, error) {
 		return labels.Set{}, nil
 	}
 
-	scanJobPodTemplateLabelsMap := make(map[string]string)
-	labelParts := strings.Split(strings.TrimSuffix(scanJobPodTemplateLabelsStr, ","), ",")
-	for _, annotation := range labelParts {
-		sepByEqual := strings.Split(annotation, "=")
-		if len(sepByEqual) != 2 {
-			return labels.Set{}, fmt.Errorf("failed parsing incorrectly formatted custom scan pod template labels: %s", scanJobPodTemplateLabelsStr)
-		}
-		key, value := sepByEqual[0], sepByEqual[1]
-		scanJobPodTemplateLabelsMap[key] = value
+	scanJobPodTemplateLabelsMap, ok := parseKeyValueEntries(scanJobPodTemplateLabelsStr)
+	if !ok {
+		return labels.Set{}, fmt.Errorf("failed parsing incorrectly formatted custom scan pod template labels: %s", scanJobPodTemplateLabelsStr)
 	}
 
-	return scanJobPodTemplateLabelsMap, nil
+	return labels.Set(scanJobPodTemplateLabelsMap), nil
 }
 
 func (c ConfigData) GetScanJobPodPriorityClassName() (string, error) {
@@ -409,17 +431,12 @@ func (c ConfigData) GetAdditionalReportLabels() (labels.Set, error) {
 		return labels.Set{}, nil
 	}
 
-	additionalReportLabelsMap := make(map[string]string)
-	for _, annotation := range strings.Split(additionalReportLabelsStr, ",") {
-		sepByEqual := strings.Split(annotation, "=")
-		if len(sepByEqual) != 2 {
-			return labels.Set{}, fmt.Errorf("failed parsing incorrectly formatted custom report labels: %s", additionalReportLabelsStr)
-		}
-		key, value := sepByEqual[0], sepByEqual[1]
-		additionalReportLabelsMap[key] = value
+	additionalReportLabelsMap, ok := parseKeyValueEntries(additionalReportLabelsStr)
+	if !ok {
+		return labels.Set{}, fmt.Errorf("failed parsing incorrectly formatted custom report labels: %s", additionalReportLabelsStr)
 	}
 
-	return additionalReportLabelsMap, nil
+	return labels.Set(additionalReportLabelsMap), nil
 }
 
 func (c ConfigData) GetReportResourceLabels() []string {
@@ -428,7 +445,7 @@ func (c ConfigData) GetReportResourceLabels() []string {
 		return []string{}
 	}
 
-	return strings.Split(resourceLabelsStr, ",")
+	return parseListEntries(resourceLabelsStr)
 }
 
 func (c ConfigData) GetSkipResourceByLabels() []string {
@@ -437,7 +454,7 @@ func (c ConfigData) GetSkipResourceByLabels() []string {
 		return []string{}
 	}
 
-	return strings.Split(scanSkipResourceLabels, ",")
+	return parseListEntries(scanSkipResourceLabels)
 }
 
 func (c ConfigData) GetMetricsResourceLabelsPrefix() string {

@@ -1109,6 +1109,164 @@ func TestConfigData_ExposedSecretsScannerEnabled(t *testing.T) {
 	}
 }
 
+func TestConfigData_CommaSeparatedKeyValueEntries(t *testing.T) {
+	parsers := []struct {
+		name  string
+		key   string
+		parse func(trivyoperator.ConfigData) (map[string]string, error)
+	}{
+		{
+			name:  "scanJob.annotations",
+			key:   "scanJob.annotations",
+			parse: func(c trivyoperator.ConfigData) (map[string]string, error) { return c.GetScanJobAnnotations() },
+		},
+		{
+			name:  "nodeCollector.excludeNodes",
+			key:   trivyoperator.KeyNodeCollectorExcludeNodes,
+			parse: func(c trivyoperator.ConfigData) (map[string]string, error) { return c.GetNodeCollectorExcludeNodes() },
+		},
+		{
+			name: "scanJob.podTemplateLabels",
+			key:  "scanJob.podTemplateLabels",
+			parse: func(c trivyoperator.ConfigData) (map[string]string, error) {
+				set, err := c.GetScanJobPodTemplateLabels()
+				return set, err
+			},
+		},
+		{
+			name: "report.additionalLabels",
+			key:  trivyoperator.KeyAdditionalReportLabels,
+			parse: func(c trivyoperator.ConfigData) (map[string]string, error) {
+				set, err := c.GetAdditionalReportLabels()
+				return set, err
+			},
+		},
+	}
+
+	for _, p := range parsers {
+		p := p
+		t.Run(p.name, func(t *testing.T) {
+			t.Run("single equals with empty value", func(t *testing.T) {
+				got, err := p.parse(trivyoperator.ConfigData{p.key: "foo="})
+				require.NoError(t, err)
+				assert.Equal(t, map[string]string{"foo": ""}, got)
+			})
+
+			t.Run("value with surrounding whitespace is preserved verbatim", func(t *testing.T) {
+				got, err := p.parse(trivyoperator.ConfigData{p.key: "foo= bar baz "})
+				require.NoError(t, err)
+				assert.Equal(t, map[string]string{"foo": " bar baz "}, got)
+			})
+
+			t.Run("leading space in key is trimmed", func(t *testing.T) {
+				got, err := p.parse(trivyoperator.ConfigData{p.key: " foo =bar"})
+				require.NoError(t, err)
+				assert.Equal(t, map[string]string{"foo": "bar"}, got)
+			})
+
+			t.Run("consecutive commas are ignored", func(t *testing.T) {
+				got, err := p.parse(trivyoperator.ConfigData{p.key: ",,,foo=bar,,,"})
+				require.NoError(t, err)
+				assert.Equal(t, map[string]string{"foo": "bar"}, got)
+			})
+
+			t.Run("trailing comma is ignored", func(t *testing.T) {
+				got, err := p.parse(trivyoperator.ConfigData{p.key: "foo=bar,"})
+				require.NoError(t, err)
+				assert.Equal(t, map[string]string{"foo": "bar"}, got)
+			})
+
+			t.Run("whitespace-only segments are ignored", func(t *testing.T) {
+				got, err := p.parse(trivyoperator.ConfigData{p.key: "foo=bar, ,baz=qux"})
+				require.NoError(t, err)
+				assert.Equal(t, map[string]string{"foo": "bar", "baz": "qux"}, got)
+			})
+
+			t.Run("missing equals sign is rejected", func(t *testing.T) {
+				_, err := p.parse(trivyoperator.ConfigData{p.key: "foo"})
+				require.Error(t, err)
+			})
+
+			t.Run("more than one equals sign is rejected", func(t *testing.T) {
+				_, err := p.parse(trivyoperator.ConfigData{p.key: "a=b=c"})
+				require.Error(t, err)
+			})
+
+			t.Run("unconfigured returns empty collection", func(t *testing.T) {
+				got, err := p.parse(trivyoperator.ConfigData{})
+				require.NoError(t, err)
+				assert.Empty(t, got)
+			})
+
+			t.Run("empty configuration returns empty collection", func(t *testing.T) {
+				got, err := p.parse(trivyoperator.ConfigData{p.key: ""})
+				require.NoError(t, err)
+				assert.Empty(t, got)
+			})
+
+			t.Run("whitespace-only configuration returns empty collection", func(t *testing.T) {
+				got, err := p.parse(trivyoperator.ConfigData{p.key: "   "})
+				require.NoError(t, err)
+				assert.Empty(t, got)
+			})
+		})
+	}
+}
+
+func TestConfigData_CommaSeparatedListEntries(t *testing.T) {
+	parsers := []struct {
+		name  string
+		key   string
+		parse func(trivyoperator.ConfigData) []string
+	}{
+		{
+			name:  "report.resourceLabels",
+			key:   trivyoperator.KeyReportResourceLabels,
+			parse: func(c trivyoperator.ConfigData) []string { return c.GetReportResourceLabels() },
+		},
+		{
+			name:  "skipResourceByLabels",
+			key:   "skipResourceByLabels",
+			parse: func(c trivyoperator.ConfigData) []string { return c.GetSkipResourceByLabels() },
+		},
+	}
+
+	for _, p := range parsers {
+		p := p
+		t.Run(p.name, func(t *testing.T) {
+			t.Run("entries are trimmed and order and duplicates preserved", func(t *testing.T) {
+				got := p.parse(trivyoperator.ConfigData{p.key: " a , b ,a, c "})
+				assert.Equal(t, []string{"a", "b", "a", "c"}, got)
+			})
+
+			t.Run("empty entries are dropped", func(t *testing.T) {
+				got := p.parse(trivyoperator.ConfigData{p.key: ",a,,b,,"})
+				assert.Equal(t, []string{"a", "b"}, got)
+			})
+
+			t.Run("internal whitespace in an entry is preserved", func(t *testing.T) {
+				got := p.parse(trivyoperator.ConfigData{p.key: " a b "})
+				assert.Equal(t, []string{"a b"}, got)
+			})
+
+			t.Run("unconfigured returns empty collection", func(t *testing.T) {
+				got := p.parse(trivyoperator.ConfigData{})
+				assert.Empty(t, got)
+			})
+
+			t.Run("empty configuration returns empty collection", func(t *testing.T) {
+				got := p.parse(trivyoperator.ConfigData{p.key: ""})
+				assert.Empty(t, got)
+			})
+
+			t.Run("whitespace-only configuration returns empty collection", func(t *testing.T) {
+				got := p.parse(trivyoperator.ConfigData{p.key: "   "})
+				assert.Empty(t, got)
+			})
+		})
+	}
+}
+
 func TestConfigData_GetExcludeImages(t *testing.T) {
 	testCases := []struct {
 		name     string
